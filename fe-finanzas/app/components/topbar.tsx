@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import type { Currency } from "../lib/api";
+import type { AuthUser, Currency } from "../lib/api";
+import { initialsFor } from "../lib/format";
 import { Icon } from "./icons";
 
 interface TopbarProps {
@@ -13,6 +14,8 @@ interface TopbarProps {
   currency: Currency;
   currencies: Currency[];
   onCurrencyChange: (currency: Currency) => void;
+  user: AuthUser;
+  onProfileClick: () => void;
 }
 
 export function Topbar({
@@ -24,6 +27,8 @@ export function Topbar({
   currency,
   currencies,
   onCurrencyChange,
+  user,
+  onProfileClick,
 }: TopbarProps) {
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -76,8 +81,10 @@ export function Topbar({
           <Icon name="bell" size={19} />
           <span className="notification-dot" />
         </button>
-        <button className="top-avatar" aria-label="Open profile">
-          JD
+        <button className="top-avatar" aria-label="Open profile" onClick={onProfileClick}>
+          <span className="top-avatar-initials" style={{ background: user.avatar_color }}>
+            {initialsFor(user.full_name)}
+          </span>
         </button>
       </div>
     </header>

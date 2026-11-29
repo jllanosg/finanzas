@@ -10,7 +10,15 @@ from decimal import Decimal
 from sqlalchemy import select
 
 from app.database import SessionLocal
-from app.models import Account, Budget, Category, Transaction
+from app.defaults import (
+    DEFAULT_AVATAR_COLOR,
+    DEMO_EMAIL,
+    DEMO_FULL_NAME,
+    DEMO_PASSWORD,
+    create_default_categories,
+)
+from app.models import Account, Budget, Transaction, User
+from app.security import hash_password
 from app.utils import shift_month
 
 
@@ -28,11 +36,25 @@ def days_ago(today: date, days: int) -> date:
 
 def main() -> None:
     with SessionLocal() as db:
-        if db.scalar(select(Account).limit(1)):
-            print("Database already contains data. Seed skipped.")
+        user = db.scalar(select(User).where(User.email == DEMO_EMAIL))
+        if not user:
+            user = User(
+                email=DEMO_EMAIL,
+                full_name=DEMO_FULL_NAME,
+                password_hash=hash_password(DEMO_PASSWORD),
+                avatar_color=DEFAULT_AVATAR_COLOR,
+            )
+            db.add(user)
+            db.flush()
+            print(f"Created demo user {DEMO_EMAIL}.")
+            db.commit()
+
+        if db.scalar(select(Account).where(Account.user_id == user.id).limit(1)):
+            print("Demo account already contains data. Seed skipped.")
             return
 
         checking = Account(
+            user_id=user.id,
             name="Everyday Checking",
             type="checking",
             balance=Decimal("18420.25"),
@@ -40,6 +62,7 @@ def main() -> None:
             institution="Quesito Bank",
         )
         savings = Account(
+            user_id=user.id,
             name="High-yield Savings",
             type="savings",
             balance=Decimal("6260.00"),
@@ -48,21 +71,7 @@ def main() -> None:
         )
         db.add_all([checking, savings])
 
-        category_data = [
-            ("Housing", "home", "blue", "expense"),
-            ("Groceries", "shopping", "gold", "expense"),
-            ("Food & drink", "coffee", "peach", "expense"),
-            ("Transport", "transport", "blue", "expense"),
-            ("Utilities", "utilities", "lavender", "expense"),
-            ("Lifestyle", "sparkle", "purple", "expense"),
-            ("Income", "arrow-down-left", "mint", "income"),
-            ("Other", "tag", "gray", "expense"),
-        ]
-        categories = {
-            name: Category(name=name, icon=icon, color=color, kind=kind)
-            for name, icon, color, kind in category_data
-        }
-        db.add_all(categories.values())
+        categories = create_default_categories(db, user.id)
 
         today = datetime.now(UTC).date()
         month = today.replace(day=1)
@@ -78,6 +87,7 @@ def main() -> None:
         for name, amount in budget_amounts.items():
             db.add(
                 Budget(
+                    user_id=user.id,
                     category=categories[name],
                     month=month,
                     amount=Decimal(amount),
@@ -106,6 +116,7 @@ def main() -> None:
         for name, amount, kind, when, category in transactions:
             db.add(
                 Transaction(
+                    user_id=user.id,
                     name=name,
                     amount=Decimal(amount),
                     type=kind,
@@ -120,6 +131,7 @@ def main() -> None:
             previous = shift_month(month, -offset)
             db.add(
                 Transaction(
+                    user_id=user.id,
                     name="Monthly salary",
                     amount=Decimal("4850.00"),
                     type="income",
@@ -130,6 +142,7 @@ def main() -> None:
             )
             db.add(
                 Transaction(
+                    user_id=user.id,
                     name="Apartment rent",
                     amount=Decimal("1650.00"),
                     type="expense",
@@ -141,6 +154,7 @@ def main() -> None:
 
         db.commit()
         print("Seeded demo accounts, categories, transactions, and budgets.")
+        print(f"Demo login: {DEMO_EMAIL} / {DEMO_PASSWORD}")
 
 
 if __name__ == "__main__":

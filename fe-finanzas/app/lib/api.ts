@@ -10,6 +10,38 @@ export type CashflowPeriod = "week" | "month" | "year";
 export type Currency = "USD" | "CLP";
 
 export const SUPPORTED_CURRENCIES: Currency[] = ["USD", "CLP"];
+export const AUTH_EXPIRED_EVENT = "quesito:auth-expired";
+
+export interface AuthUser {
+  id: number;
+  email: string;
+  full_name: string;
+  avatar_color: string;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface RegisterPayload {
+  email: string;
+  full_name: string;
+  password: string;
+}
+
+export interface LoginPayload {
+  email: string;
+  password: string;
+}
+
+export interface ProfilePayload {
+  full_name?: string;
+  email?: string;
+  avatar_color?: string;
+}
+
+export interface PasswordChangePayload {
+  current_password: string;
+  new_password: string;
+}
 
 export interface Account {
   id: number;
@@ -163,6 +195,9 @@ function getErrorMessage(body: unknown): string {
 
 async function parseResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
+    if (response.status === 401 && typeof window !== "undefined") {
+      window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+    }
     let body: unknown;
     try {
       body = await response.json();
@@ -184,6 +219,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
     headers,
+    credentials: "include",
     cache: "no-store",
   });
   return parseResponse<T>(response);
@@ -251,7 +287,11 @@ export async function listTransactions(
     limit: params.limit ?? 100,
     offset: params.offset,
   })}`;
-  const response = await fetch(`${API_BASE_URL}${path}`, { cache: "no-store", signal });
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    cache: "no-store",
+    credentials: "include",
+    signal,
+  });
   const total = Number(response.headers.get("X-Total-Count") ?? 0);
   const items = await parseResponse<Transaction[]>(response);
   return { items, total };
@@ -327,4 +367,40 @@ export function getCashflow(
   signal?: AbortSignal,
 ): Promise<Cashflow> {
   return request<Cashflow>(`/dashboard/cashflow${queryString({ period, currency })}`, { signal });
+}
+
+export function getMe(): Promise<AuthUser> {
+  return request<AuthUser>("/auth/me");
+}
+
+export function login(payload: LoginPayload): Promise<AuthUser> {
+  return request<AuthUser>("/auth/login", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function register(payload: RegisterPayload): Promise<AuthUser> {
+  return request<AuthUser>("/auth/register", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function logout(): Promise<void> {
+  return request<void>("/auth/logout", { method: "POST" });
+}
+
+export function updateProfile(payload: ProfilePayload): Promise<AuthUser> {
+  return request<AuthUser>("/auth/me", {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function changePassword(payload: PasswordChangePayload): Promise<void> {
+  return request<void>("/auth/change-password", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }

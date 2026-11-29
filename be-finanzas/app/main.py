@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
-from app.routers import accounts, budgets, categories, dashboard, transactions
+from app.routers import accounts, auth, budgets, categories, dashboard, transactions
 
 app = FastAPI(
     title=settings.app_name,
@@ -31,6 +31,7 @@ def health(db: Session = Depends(get_db)) -> dict[str, str]:
     return {"status": "ok", "database": "connected"}
 
 
+api.include_router(auth.router)
 api.include_router(accounts.router)
 api.include_router(categories.router)
 api.include_router(transactions.router)

@@ -6,7 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db
-from app.models import Account, Budget, Category, Transaction
+from app.models import Account, Budget, Category, Transaction, User
 from app.schemas import (
     BudgetOverview,
     CashflowOut,
@@ -16,6 +16,7 @@ from app.schemas import (
     SpendingCategory,
     TransactionOut,
 )
+from app.security import get_current_user
 from app.utils import as_utc, month_bounds, parse_month, shift_month
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
@@ -25,6 +26,7 @@ router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 def get_summary(
     month: str | None = None,
     currency: Currency = Query(default="USD"),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> DashboardSummary:
     try:
@@ -37,6 +39,7 @@ def get_summary(
     total_balance = float(
         db.scalar(
             select(func.coalesce(func.sum(Account.balance), 0)).where(
+                Account.user_id == current_user.id,
                 Account.is_active.is_(True),
                 Account.currency == currency,
             )
@@ -47,6 +50,7 @@ def get_summary(
     def total_for(transaction_type: str) -> float:
         value = db.scalar(
             select(func.coalesce(func.sum(Transaction.amount), 0)).where(
+                Transaction.user_id == current_user.id,
                 Transaction.type == transaction_type,
                 Transaction.currency == currency,
                 Transaction.date >= start,
@@ -60,7 +64,10 @@ def get_summary(
 
     recent = db.scalars(
         select(Transaction)
-        .where(Transaction.currency == currency)
+        .where(
+            Transaction.user_id == current_user.id,
+            Transaction.currency == currency,
+        )
         .options(selectinload(Transaction.category))
         .order_by(Transaction.date.desc(), Transaction.id.desc())
         .limit(5)
@@ -76,6 +83,7 @@ def get_summary(
         .select_from(Transaction)
         .outerjoin(Category, Transaction.category_id == Category.id)
         .where(
+            Transaction.user_id == current_user.id,
             Transaction.type == "expense",
             Transaction.currency == currency,
             Transaction.date >= start,
@@ -99,6 +107,7 @@ def get_summary(
     total_budget = float(
         db.scalar(
             select(func.coalesce(func.sum(Budget.amount), 0)).where(
+                Budget.user_id == current_user.id,
                 Budget.month == month_date,
                 Budget.currency == currency,
             )
@@ -128,6 +137,7 @@ def get_summary(
 def get_cashflow(
     period: Literal["week", "month", "year"] = Query(default="month"),
     currency: Currency = Query(default="USD"),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> CashflowOut:
     today = datetime.now(UTC).date()
@@ -145,6 +155,7 @@ def get_cashflow(
 
     rows = db.execute(
         select(Transaction.date, Transaction.type, Transaction.amount).where(
+            Transaction.user_id == current_user.id,
             Transaction.currency == currency,
             Transaction.date >= start_at,
             Transaction.date < end_at,

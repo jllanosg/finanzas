@@ -2,7 +2,7 @@
 
 A small FastAPI backend for the Quesito personal finance dashboard. It uses PostgreSQL, SQLAlchemy 2, Alembic migrations, and Pydantic v2.
 
-Authentication is intentionally left out for now. Add it before deploying this anywhere public.
+Authentication uses a signed HttpOnly cookie session. Finance data is scoped per user.
 
 ## Stack
 
@@ -11,6 +11,7 @@ Authentication is intentionally left out for now. Add it before deploying this a
 - PostgreSQL 17 (Docker)
 - Alembic migrations
 - Pydantic v2 + pydantic-settings
+- Argon2 password hashing + JWT session cookies
 - pytest + ruff
 
 ## Quick start
@@ -48,6 +49,10 @@ make db install migrate seed run
 | `DATABASE_URL` | `postgresql+psycopg://finance:finance@localhost:5432/finance` | SQLAlchemy database URL |
 | `CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Comma-separated frontend origins |
 | `ENVIRONMENT` | `development` | Environment label |
+| `SECRET_KEY` | dev-only default | Signs session tokens. **Change it before deploying.** |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `10080` | Session lifetime (7 days) |
+| `AUTH_COOKIE_NAME` | `quesito_session` | HttpOnly session cookie name |
+| `COOKIE_SECURE` | `false` | Set `true` behind HTTPS |
 
 The Docker database uses user/password/database `finance`. If port `5432` is already taken, set `POSTGRES_PORT=5433` for Docker and update `DATABASE_URL` to use port `5433`.
 
@@ -57,10 +62,13 @@ The Docker database uses user/password/database `finance`. If port `5432` is alr
 
 | Table | Purpose |
 | --- | --- |
+| `users` | Login identity and personal profile: email, password hash, full name, avatar color |
 | `accounts` | Checking, savings, credit, cash, or investment accounts. Each account has its own `currency`: `USD` or `CLP`. |
-| `categories` | Transaction categories with a display icon/color and income/expense kind |
+| `categories` | Transaction categories with a display icon/color and income/expense kind. Names are unique per user. |
 | `transactions` | Signed by `type` (`income` or `expense`); `amount` is always positive. Currency is inherited from the assigned account. |
 | `budgets` | One monthly limit per category, month, and currency; `month` is normalized to the first day |
+
+Every finance row belongs to a user. All list, detail, dashboard, update, and delete operations are scoped to the authenticated user.
 
 Creating, updating, or deleting a transaction with an `account_id` adjusts that account's balance by the signed transaction amount. The dashboard's `total_balance` is the sum of active account balances for the requested currency, so it stays in sync automatically.
 
@@ -72,6 +80,12 @@ All routes are under `/api/v1`.
 
 | Method | Route | Notes |
 | --- | --- | --- |
+| `POST` | `/auth/register` | Create an account, default categories, and start a session |
+| `POST` | `/auth/login` | Sign in and set the HttpOnly session cookie |
+| `POST` | `/auth/logout` | Clear the session cookie |
+| `GET` | `/auth/me` | Current authenticated profile |
+| `PATCH` | `/auth/me` | Update full name, email, or avatar color |
+| `POST` | `/auth/change-password` | Change the current password |
 | `GET` | `/health` | Verifies the app and database connection |
 | `GET/POST` | `/accounts` | List or create accounts |
 | `GET/PATCH/DELETE` | `/accounts/{id}` | Read, update, or delete an account |
@@ -89,9 +103,15 @@ Transaction list responses include an `X-Total-Count` header for pagination.
 
 ### Example requests
 
+Authenticate first and keep the cookie in a local jar:
+
 ```bash
+curl -c cookies.txt -X POST http://localhost:8000/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email": "jamie@quesito.app", "password": "quesito123"}'
+
 # Add a CLP transaction
-curl -X POST http://localhost:8000/api/v1/transactions \
+curl -b cookies.txt -X POST http://localhost:8000/api/v1/transactions \
   -H 'Content-Type: application/json' \
   -d '{
     "name": "Almuerzo",
@@ -102,13 +122,13 @@ curl -X POST http://localhost:8000/api/v1/transactions \
   }'
 
 # Search expenses this month
-curl 'http://localhost:8000/api/v1/transactions?type=expense&search=coffee&limit=20&currency=USD'
+curl -b cookies.txt 'http://localhost:8000/api/v1/transactions?type=expense&search=coffee&limit=20&currency=USD'
 
 # Dashboard totals for November 2026 in CLP
-curl 'http://localhost:8000/api/v1/dashboard/summary?month=2026-11&currency=CLP'
+curl -b cookies.txt 'http://localhost:8000/api/v1/dashboard/summary?month=2026-11&currency=CLP'
 
 # Yearly CLP cash flow
-curl 'http://localhost:8000/api/v1/dashboard/cashflow?period=year&currency=CLP'
+curl -b cookies.txt 'http://localhost:8000/api/v1/dashboard/cashflow?period=year&currency=CLP'
 ```
 
 ## Migrations
@@ -124,11 +144,27 @@ alembic revision --autogenerate -m "describe the change"
 alembic downgrade -1
 ```
 
-The initial migration creates all four tables and their indexes/foreign keys. `alembic/env.py` reads `DATABASE_URL` from `.env`, so there is no separate database URL to maintain.
+The first migration creates the core finance tables. Later migrations add multi-currency fields and users/ownership. `alembic/env.py` reads `DATABASE_URL` from `.env`, so there is no separate database URL to maintain.
 
 ## Seed data
 
-`python -m app.seed` is idempotent: if any account exists, it exits without changing data. It creates demo accounts, categories, current-month budgets, and transactions that match the frontend dashboard.
+`python -m app.seed` is idempotent: it creates the demo user if missing, and skips finance data if the account already exists. It creates demo accounts, categories, current-month budgets, and transactions that match the frontend dashboard.
+
+Demo credentials:
+
+```text
+jamie@quesito.app / quesito123
+```
+
+Change the password from the profile dialog after the first login. Existing rows are assigned to this demo user by the users migration.
+
+## Authentication notes
+
+- Sessions are signed with `SECRET_KEY` and stored in an HttpOnly, SameSite=Lax cookie.
+- The frontend must send requests with credentials included (already handled by its API client).
+- Use HTTPS and `COOKIE_SECURE=true` in production.
+- Add CSRF protection if you expose cookie-authenticated writes across sites.
+- Registration creates the initial category set so a new workspace is usable immediately.
 
 ## Tests and lint
 

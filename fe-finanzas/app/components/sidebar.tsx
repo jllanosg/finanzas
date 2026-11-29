@@ -1,4 +1,5 @@
-import { API_DOCS_URL } from "../lib/api";
+import { API_DOCS_URL, type AuthUser } from "../lib/api";
+import { initialsFor } from "../lib/format";
 import { Icon, type IconName } from "./icons";
 
 export type View = "Overview" | "Transactions" | "Budgets" | "Accounts";
@@ -14,9 +15,17 @@ interface SidebarProps {
   activeView: View;
   onNavigate: (view: View) => void;
   transactionCount?: number;
+  user: AuthUser;
+  onProfileClick: () => void;
 }
 
-export function Sidebar({ activeView, onNavigate, transactionCount }: SidebarProps) {
+export function Sidebar({
+  activeView,
+  onNavigate,
+  transactionCount,
+  user,
+  onProfileClick,
+}: SidebarProps) {
   return (
     <aside className="sidebar">
       <a className="brand" href="#overview" aria-label="Quesito home" onClick={() => onNavigate("Overview")}>
@@ -72,14 +81,16 @@ export function Sidebar({ activeView, onNavigate, transactionCount }: SidebarPro
             <Icon name="external" size={13} />
           </a>
         </div>
-        <div className="profile-card">
-          <span className="avatar">JD</span>
+        <button className="profile-card" type="button" onClick={onProfileClick}>
+          <span className="avatar" style={{ background: user.avatar_color }}>
+            {initialsFor(user.full_name)}
+          </span>
           <span className="profile-copy">
-            <strong>Jamie Davis</strong>
-            <small>Personal workspace</small>
+            <strong>{user.full_name}</strong>
+            <small>{user.email}</small>
           </span>
           <Icon name="more" size={19} />
-        </div>
+        </button>
       </div>
     </aside>
   );

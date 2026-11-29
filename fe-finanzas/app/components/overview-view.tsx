@@ -77,6 +77,7 @@ interface OverviewViewProps {
   connected: boolean;
   dateLabel: string;
   greeting: string;
+  firstName: string;
 }
 
 export function OverviewView({
@@ -98,6 +99,7 @@ export function OverviewView({
   connected,
   dateLabel,
   greeting,
+  firstName,
 }: OverviewViewProps) {
   const displayCurrency = summary?.currency ?? cashflow?.currency ?? currency;
   const spending = summary?.spending_by_category ?? [];
@@ -155,7 +157,8 @@ export function OverviewView({
             {dateLabel || "TODAY"} <span className="sun-mark">✳</span>
           </p>
           <h1>
-            {greeting || "Welcome back"}, Jamie<span className="wave">✦</span>
+            {greeting || "Welcome back"}, {firstName || "there"}
+            <span className="wave">✦</span>
           </h1>
           <p className="welcome-subtitle">Here&apos;s what&apos;s happening with your money.</p>
         </div>

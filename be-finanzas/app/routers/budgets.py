@@ -5,18 +5,25 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.database import get_db
-from app.models import Budget, Category, Transaction
+from app.models import Budget, Category, Transaction, User
 from app.schemas import BudgetCreate, BudgetOut, BudgetUpdate, Currency
+from app.security import get_current_user
 from app.utils import month_bounds, parse_month
 
 router = APIRouter(prefix="/budgets", tags=["budgets"])
 
 
-def _spent_by_category(db: Session, month: date, currency: Currency) -> dict[int | None, float]:
+def _spent_by_category(
+    db: Session,
+    user_id: int,
+    month: date,
+    currency: Currency,
+) -> dict[int | None, float]:
     start, end = month_bounds(month)
     rows = db.execute(
         select(Transaction.category_id, func.sum(Transaction.amount))
         .where(
+            Transaction.user_id == user_id,
             Transaction.type == "expense",
             Transaction.currency == currency,
             Transaction.date >= start,
@@ -42,14 +49,27 @@ def _to_out(budget: Budget, spent: float) -> BudgetOut:
     )
 
 
+def _get_owned_budget(db: Session, budget_id: int, user_id: int) -> Budget:
+    budget = db.scalar(
+        select(Budget)
+        .where(Budget.id == budget_id, Budget.user_id == user_id)
+        .options(selectinload(Budget.category))
+    )
+    if not budget:
+        raise HTTPException(status_code=404, detail="Budget not found")
+    return budget
+
+
 def _ensure_available(
     db: Session,
+    user_id: int,
     category_id: int,
     month: date,
     currency: Currency,
     exclude_id: int | None = None,
 ) -> None:
     stmt = select(Budget).where(
+        Budget.user_id == user_id,
         Budget.category_id == category_id,
         Budget.month == month,
         Budget.currency == currency,
@@ -67,6 +87,7 @@ def _ensure_available(
 def list_budgets(
     month: str | None = None,
     currency: Currency = Query(default="USD"),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[BudgetOut]:
     try:
@@ -76,36 +97,51 @@ def list_budgets(
 
     budgets = db.scalars(
         select(Budget)
-        .where(Budget.month == month_date, Budget.currency == currency)
+        .where(
+            Budget.user_id == current_user.id,
+            Budget.month == month_date,
+            Budget.currency == currency,
+        )
         .options(selectinload(Budget.category))
         .order_by(Budget.amount.desc(), Budget.id)
     ).all()
-    spent = _spent_by_category(db, month_date, currency)
+    spent = _spent_by_category(db, current_user.id, month_date, currency)
     return [_to_out(budget, spent.get(budget.category_id, 0)) for budget in budgets]
 
 
 @router.get("/{budget_id}", response_model=BudgetOut)
-def get_budget(budget_id: int, db: Session = Depends(get_db)) -> BudgetOut:
-    budget = db.scalar(
-        select(Budget).where(Budget.id == budget_id).options(selectinload(Budget.category))
-    )
-    if not budget:
-        raise HTTPException(status_code=404, detail="Budget not found")
-    spent = _spent_by_category(db, budget.month, budget.currency)
+def get_budget(
+    budget_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> BudgetOut:
+    budget = _get_owned_budget(db, budget_id, current_user.id)
+    spent = _spent_by_category(db, current_user.id, budget.month, budget.currency)
     return _to_out(budget, spent.get(budget.category_id, 0))
 
 
 @router.post("", response_model=BudgetOut, status_code=status.HTTP_201_CREATED)
-def create_budget(payload: BudgetCreate, db: Session = Depends(get_db)) -> BudgetOut:
-    if not db.get(Category, payload.category_id):
+def create_budget(
+    payload: BudgetCreate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> BudgetOut:
+    category = db.get(Category, payload.category_id)
+    if not category or category.user_id != current_user.id:
         raise HTTPException(status_code=404, detail="Category not found")
-    _ensure_available(db, payload.category_id, payload.month, payload.currency)
+    _ensure_available(
+        db,
+        current_user.id,
+        payload.category_id,
+        payload.month,
+        payload.currency,
+    )
 
-    budget = Budget(**payload.model_dump())
+    budget = Budget(user_id=current_user.id, **payload.model_dump())
     db.add(budget)
     db.commit()
     db.refresh(budget)
-    spent = _spent_by_category(db, budget.month, budget.currency)
+    spent = _spent_by_category(db, current_user.id, budget.month, budget.currency)
     return _to_out(budget, spent.get(budget.category_id, 0))
 
 
@@ -113,11 +149,10 @@ def create_budget(payload: BudgetCreate, db: Session = Depends(get_db)) -> Budge
 def update_budget(
     budget_id: int,
     payload: BudgetUpdate,
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> BudgetOut:
-    budget = db.get(Budget, budget_id)
-    if not budget:
-        raise HTTPException(status_code=404, detail="Budget not found")
+    budget = _get_owned_budget(db, budget_id, current_user.id)
 
     data = payload.model_dump(exclude_unset=True)
     target_month = data.get("month", budget.month)
@@ -125,6 +160,7 @@ def update_budget(
     if "month" in data or "currency" in data:
         _ensure_available(
             db,
+            current_user.id,
             budget.category_id,
             target_month,
             target_currency,
@@ -135,15 +171,17 @@ def update_budget(
 
     db.commit()
     db.refresh(budget)
-    spent = _spent_by_category(db, budget.month, budget.currency)
+    spent = _spent_by_category(db, current_user.id, budget.month, budget.currency)
     return _to_out(budget, spent.get(budget.category_id, 0))
 
 
 @router.delete("/{budget_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_budget(budget_id: int, db: Session = Depends(get_db)) -> Response:
-    budget = db.get(Budget, budget_id)
-    if not budget:
-        raise HTTPException(status_code=404, detail="Budget not found")
+def delete_budget(
+    budget_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Response:
+    budget = _get_owned_budget(db, budget_id, current_user.id)
     db.delete(budget)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

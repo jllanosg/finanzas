@@ -14,6 +14,21 @@ bun dev
 
 Open http://localhost:3000.
 
+## Signing in
+
+The app starts with a login / registration screen. The seeded local demo account is:
+
+```text
+jamie@quesito.app / quesito123
+```
+
+You can also create a new account from the **Create account** tab. New accounts get default categories and an empty workspace.
+
+- Sessions use an HttpOnly cookie managed by the backend.
+- The profile dialog lets you change your name, email, avatar color, and password.
+- **Sign out** clears the session.
+- Protected finance data is isolated per user.
+
 ## API connection
 
 The app reads `NEXT_PUBLIC_API_URL` and defaults to:
@@ -37,6 +52,8 @@ If the frontend runs on a different port, update `CORS_ORIGINS` in `../be-finanz
 - Account listing, creation, editing, and deletion with USD or CLP
 - Categories loaded from the API for transaction and budget forms
 - A USD/CLP display-currency selector; currencies are never converted
+- Authentication with login, registration, HttpOnly session cookies, and protected data
+- Editable personal profile: full name, email, avatar color, password, and sign out
 
 The UI shows a connection banner with a retry action when the API is unreachable.
 
